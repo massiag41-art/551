@@ -1,0 +1,347 @@
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>사진 선화 변환기</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #f4f4f4;
+  color: #222;
+  font-family: Arial, sans-serif;
+}
+.container {
+  max-width: 1050px;
+  margin: 40px auto;
+  padding: 30px;
+  background: white;
+  border-radius: 16px;
+  box-shadow: 0 4px 20px rgba(0,0,0,.05);
+}
+h1 { margin-top: 0; font-size: 28px; }
+.subtitle { color: #777; margin-bottom: 25px; }
+.upload {
+  display: block;
+  padding: 25px;
+  border: 2px dashed #ccc;
+  border-radius: 12px;
+  text-align: center;
+  cursor: pointer;
+  margin-bottom: 25px;
+}
+.upload:hover { border-color: #555; background: #fafafa; }
+#fileInput { display: none; }
+.preview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+.panel {
+  background: #f7f7f7;
+  border-radius: 12px;
+  padding: 15px;
+  min-width: 0;
+}
+.panel h3 { margin: 0 0 12px; font-size: 16px; }
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: white;
+  border-radius: 8px;
+}
+.controls {
+  margin-top: 25px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+.control {
+  padding: 15px;
+  background: #fafafa;
+  border-radius: 10px;
+}
+.control label {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+input[type="range"] { width: 100%; accent-color: #222; }
+.checkbox {
+  padding: 15px;
+  background: #fafafa;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.buttons {
+  display: flex;
+  gap: 10px;
+  margin-top: 25px;
+  flex-wrap: wrap;
+}
+button {
+  border: none;
+  padding: 14px 22px;
+  border-radius: 8px;
+  background: #222;
+  color: white;
+  cursor: pointer;
+  font-size: 14px;
+}
+button:hover { background: #444; }
+button.secondary {
+  background: #e8e8e8;
+  color: #222;
+}
+button.secondary:hover { background: #ddd; }
+#status {
+  margin-top: 15px;
+  font-size: 13px;
+  color: #777;
+}
+@media(max-width:650px) {
+  .preview, .controls { grid-template-columns: 1fr; }
+  .container { margin: 10px; padding: 20px; }
+}
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>사진 선화 변환기</h1>
+  <div class="subtitle">
+    사진의 윤곽을 추출하여 흑백 라인아트로 변환합니다.
+  </div>
+
+  <label class="upload" for="fileInput">
+    <strong>사진을 업로드하세요</strong><br><br>
+    <span style="color:#777">클릭하여 JPG, PNG, WEBP 선택</span>
+  </label>
+  <input type="file" id="fileInput" accept="image/*">
+
+  <div class="preview">
+    <div class="panel">
+      <h3>원본 이미지</h3>
+      <canvas id="original"></canvas>
+    </div>
+    <div class="panel">
+      <h3>라인아트</h3>
+      <canvas id="result"></canvas>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="control">
+      <label>윤곽 감도 <span id="thresholdValue">60</span></label>
+      <input type="range" id="threshold" min="10" max="150" value="60">
+    </div>
+
+    <div class="control">
+      <label>선 강조 <span id="strengthValue">1.5</span></label>
+      <input type="range" id="strength" min="0.5" max="4" step="0.1" value="1.5">
+    </div>
+
+    <div class="control">
+      <label>선 굵기 <span id="thicknessValue">1</span></label>
+      <input type="range" id="thickness" min="1" max="4" value="1">
+    </div>
+
+    <div class="checkbox">
+      <input type="checkbox" id="invert">
+      <label for="invert">선 색상 반전 (흰 선 / 검은 배경)</label>
+    </div>
+  </div>
+
+  <div class="buttons">
+    <button id="download">선화 PNG 저장</button>
+    <button class="secondary" id="reset">설정 초기화</button>
+  </div>
+
+  <div id="status">사진을 업로드하면 자동으로 선화 변환됩니다.</div>
+</div>
+
+<script>
+const fileInput = document.getElementById("fileInput");
+const original = document.getElementById("original");
+const result = document.getElementById("result");
+const octx = original.getContext("2d");
+const rctx = result.getContext("2d");
+
+const threshold = document.getElementById("threshold");
+const strength = document.getElementById("strength");
+const thickness = document.getElementById("thickness");
+const invert = document.getElementById("invert");
+
+const thresholdValue = document.getElementById("thresholdValue");
+const strengthValue = document.getElementById("strengthValue");
+const thicknessValue = document.getElementById("thicknessValue");
+const status = document.getElementById("status");
+
+let loaded = false;
+let originalData = null;
+let w = 0, h = 0;
+
+fileInput.addEventListener("change", function(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  if (!file.type.startsWith("image/")) {
+    status.textContent = "이미지 파일을 선택해주세요.";
+    return;
+  }
+
+  const img = new Image();
+  img.onload = function() {
+    // 이미지가 너무 큰 경우 처리 속도를 위해 축소
+    const maxSize = 1800;
+    let scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+
+    w = Math.round(img.width * scale);
+    h = Math.round(img.height * scale);
+
+    original.width = result.width = w;
+    original.height = result.height = h;
+
+    octx.drawImage(img, 0, 0, w, h);
+    originalData = octx.getImageData(0, 0, w, h);
+    loaded = true;
+
+    convert();
+    status.textContent = "변환 완료 · 사진은 브라우저 내부에서 처리됩니다.";
+
+    URL.revokeObjectURL(img.src);
+  };
+
+  img.onerror = function() {
+    status.textContent = "사진을 불러오지 못했습니다.";
+  };
+
+  img.src = URL.createObjectURL(file);
+});
+
+function convert() {
+  if (!loaded) return;
+
+  thresholdValue.textContent = threshold.value;
+  strengthValue.textContent = strength.value;
+  thicknessValue.textContent = thickness.value;
+
+  const src = originalData.data;
+  const gray = new Uint8Array(w * h);
+
+  // 1. 흑백 변환
+  for (let i = 0; i < w * h; i++) {
+    const p = i * 4;
+    gray[i] = Math.round(
+      src[p] * 0.299 +
+      src[p + 1] * 0.587 +
+      src[p + 2] * 0.114
+    );
+  }
+
+  const edges = new Uint8Array(w * h);
+  const t = Number(threshold.value);
+  const s = Number(strength.value);
+
+  // 2. Sobel 윤곽선 추출
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+
+      const gx =
+        -gray[i-w-1] + gray[i-w+1] +
+        -2*gray[i-1] + 2*gray[i+1] +
+        -gray[i+w-1] + gray[i+w+1];
+
+      const gy =
+        -gray[i-w-1] - 2*gray[i-w] - gray[i-w+1] +
+        gray[i+w-1] + 2*gray[i+w] + gray[i+w+1];
+
+      const mag = Math.sqrt(gx*gx + gy*gy) * s;
+
+      edges[i] = mag > t ? 255 : 0;
+    }
+  }
+
+  // 3. 선 굵기 조절 (선 확장)
+  const thick = Number(thickness.value);
+  let finalEdges = edges;
+
+  if (thick > 1) {
+    finalEdges = new Uint8Array(w * h);
+    const radius = thick - 1;
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let found = false;
+
+        for (let dy = -radius; dy <= radius && !found; dy++) {
+          for (let dx = -radius; dx <= radius; dx++) {
+            const nx = x + dx;
+            const ny = y + dy;
+
+            if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+              if (edges[ny*w+nx] === 255) {
+                found = true;
+                break;
+              }
+            }
+          }
+        }
+
+        finalEdges[y*w+x] = found ? 255 : 0;
+      }
+    }
+  }
+
+  // 4. 출력 이미지 생성
+  const output = rctx.createImageData(w, h);
+  const invertMode = invert.checked;
+
+  for (let i = 0; i < w * h; i++) {
+    const p = i * 4;
+    const color = invertMode ? finalEdges[i] : 255 - finalEdges[i];
+
+    output.data[p] = color;
+    output.data[p+1] = color;
+    output.data[p+2] = color;
+    output.data[p+3] = 255;
+  }
+
+  rctx.putImageData(output, 0, 0);
+}
+
+threshold.addEventListener("input", convert);
+strength.addEventListener("input", convert);
+thickness.addEventListener("input", convert);
+invert.addEventListener("change", convert);
+
+document.getElementById("download").addEventListener("click", function() {
+  if (!loaded) {
+    status.textContent = "먼저 사진을 업로드해주세요.";
+    return;
+  }
+
+  const link = document.createElement("a");
+  link.download = "lineart.png";
+  link.href = result.toDataURL("image/png");
+  link.click();
+});
+
+document.getElementById("reset").addEventListener("click", function() {
+  threshold.value = 60;
+  strength.value = 1.5;
+  thickness.value = 1;
+  invert.checked = false;
+  convert();
+});
+
+</script>
+</body>
+</html>
